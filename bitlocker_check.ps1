@@ -61,22 +61,24 @@ $RecoveryProtector = $BitLockerStatus.KeyProtector |
 # Refresh BitLocker information after configuring the recovery password protector
 $BitLockerStatus = Get-BitLockerVolume -MountPoint $Drive
 $RecoveryProtector = $BitLockerStatus.KeyProtector |
-    Where-Object { $_.KeyProtectorType -eq "RecoveryPassword" } |
-    Select-Object -First 1
-
+    Where-Object { $_.KeyProtectorType -eq "RecoveryPassword" } 
 
 # if no Recovery Protector, then it failed to create one and do not proceed
 if (-not $RecoveryProtector) {
     throw "Failed to create or retrieve BitLocker recovery password protector."
 }
 
-$KeyProtectorId = $RecoveryProtector.KeyProtectorId
+#back up all recovery password protectors to Active Directory if more than one exists
+foreach ($Protector in $RecoveryProtector) {
+    Backup-BitLockerKeyProtector `
+        -MountPoint $Drive `
+        -KeyProtectorId $Protector.KeyProtectorId `
+        -ErrorAction Stop | Out-Null
 
-Backup-BitLockerKeyProtector `
-    -MountPoint $Drive `
-    -KeyProtectorId $KeyProtectorId `
-    -ErrorAction Stop
-Write-Output "BitLocker recovery password backup to Active Directory completed."
+        Write-Output "Successfully backed up recovery protector to Active Directory"
+}
+
+
 
 #Check whether TPM protector already exists
 $KeyProtectorTPM = (Get-BitLockerVolume -MountPoint $Drive).KeyProtector | 
@@ -101,11 +103,7 @@ if ($BitLockerStatus.VolumeStatus -eq "FullyDecrypted") {
     if ($KeyProtectorTPM) {
         #if TPM already exists but drive is currently decrypted
         throw "Drive is decrypted but already has a TPM protector. Manual review required." #stops the script here to review before proceeding
-        # Enable-Bitlocker `
-        #     -MountPoint $Drive `
-        #     -EncryptionMethod XtsAes256 `
-        #     -UsedSpaceOnly `
-        #     -ErrorAction Stop
+
     } else {
         #if TPM does not exist and is currently decrypted
         Enable-Bitlocker `
@@ -113,7 +111,7 @@ if ($BitLockerStatus.VolumeStatus -eq "FullyDecrypted") {
             -EncryptionMethod XtsAes256 `
             -UsedSpaceOnly `
             -TpmProtector `
-            -ErrorAction Stop
+            -ErrorAction Stop | Out-Null
     }
     
 } elseif ($BitLockerStatus.VolumeStatus -eq "FullyEncrypted") {
@@ -123,11 +121,14 @@ if ($BitLockerStatus.VolumeStatus -eq "FullyDecrypted") {
 
         Add-BitLockerKeyProtector `
             -MountPoint $Drive `
-            -TpmProtector | Out-Null
+            -TpmProtector `$
+            -ErrorAction Stop | Out-Null
 
     } else {
         Write-Output "Drive is already encrypted with a TPM protector."
     }
+} else {
+    throw "Unsupported BitLocker state: $($BitLockerStatus.VolumeStatus)."
 }
 
 # Verify final BitLocker status
