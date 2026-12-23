@@ -88,8 +88,13 @@ if ($KeyProtectorTPM) {
     Write-Output "No TPM protector found."
 }
 
-#enable BitLocker
+
+#Refresh BitLocker status and TPM protector information and then enable BitLocker if needed
 $BitLockerStatus = Get-BitLockerVolume -MountPoint $Drive
+$KeyProtectorTPM = $BitLockerStatus.KeyProtector |
+    Where-Object { $_.KeyProtectorType -eq "Tpm" }
+
+
 if ($BitLockerStatus.VolumeStatus -eq "FullyDecrypted") {
     Write-Output "Drive is not encrypted. Enabling Bitlocker."
 
@@ -112,17 +117,17 @@ if ($BitLockerStatus.VolumeStatus -eq "FullyDecrypted") {
     }
     
 } elseif ($BitLockerStatus.VolumeStatus -eq "FullyEncrypted") {
+
     if (-not $KeyProtectorTPM) {
-        Write-Output "AddingTPM protector to encrypted drive."
+        Write-Output "Drive is fully encrypted but has no TPM protector. Adding one."
 
         Add-BitLockerKeyProtector `
             -MountPoint $Drive `
             -TpmProtector | Out-Null
-    }
 
-    Write-Output "Drive is already encrypted."
-} else {
-    throw "Unsupported BitLocker state: $($BitLockerStatus.VolumeStatus)."
+    } else {
+        Write-Output "Drive is already encrypted with a TPM protector."
+    }
 }
 
 # Verify final BitLocker status
