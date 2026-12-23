@@ -88,3 +88,70 @@ if ($KeyProtectorTPM) {
     Write-Output "No TPM protector found."
 }
 
+#enable BitLocker
+$BitLockerStatus = Get-BitLockerVolume -MountPoint $Drive
+if ($BitLockerStatus.VolumeStatus -eq "FullyDecrypted") {
+    Write-Output "Drive is not encrypted. Enabling Bitlocker."
+
+    if ($KeyProtectorTPM) {
+        #if TPM already exists but drive is currently decrypted
+        throw "Drive is decrypted but already has a TPM protector. Manual review required." #stops the script here to review before proceeding
+        # Enable-Bitlocker `
+        #     -MountPoint $Drive `
+        #     -EncryptionMethod XtsAes256 `
+        #     -UsedSpaceOnly `
+        #     -ErrorAction Stop
+    } else {
+        #if TPM does not exist and is currently decrypted
+        Enable-Bitlocker `
+            -MountPoint $Drive `
+            -EncryptionMethod XtsAes256 `
+            -UsedSpaceOnly `
+            -TpmProtector `
+            -ErrorAction Stop
+    }
+    
+} elseif ($BitLockerStatus.VolumeStatus -eq "FullyEncrypted") {
+    if (-not $KeyProtectorTPM) {
+        Write-Output "AddingTPM protector to encrypted drive."
+
+        Add-BitLockerKeyProtector `
+            -MountPoint $Drive `
+            -TpmProtector | Out-Null
+    }
+
+    Write-Output "Drive is already encrypted."
+} else {
+    throw "Unsupported BitLocker state: $($BitLockerStatus.VolumeStatus)."
+}
+
+# Verify final BitLocker status
+$FinalStatus = Get-BitLockerVolume -MountPoint $Drive
+
+if ($FinalStatus.ProtectionStatus -ne "On") {
+    throw "BitLocker protection is not enabled on $ComputerName."
+}
+
+$FinalTPM = $FinalStatus.KeyProtector |
+    Where-Object { $_.KeyProtectorType -eq "Tpm" }
+
+if (-not $FinalTPM) {
+    throw "No TPM protector found after BitLocker configuration."
+}
+
+$FinalRecovery = $FinalStatus.KeyProtector |
+    Where-Object { $_.KeyProtectorType -eq "RecoveryPassword" }
+
+if (-not $FinalRecovery) {
+    throw "No recovery password protector found after BitLocker configuration."
+}
+
+if ($FinalStatus.VolumeStatus -notin @("FullyEncrypted", "EncryptionInProgress")) {
+    throw "Unexpected BitLocker volume status: $($FinalStatus.VolumeStatus)"
+}
+
+Write-Output "Computer: $ComputerName"
+Write-Output "Volume Status: $($FinalStatus.VolumeStatus)"
+Write-Output "Protection Status: $($FinalStatus.ProtectionStatus)"
+Write-Output "Encryption Percentage: $($FinalStatus.EncryptionPercentage)%"
+Write-Output "BitLocker configuration completed successfully."
